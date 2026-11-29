@@ -1,13 +1,19 @@
+//! Lock-free shared-memory IPC ring buffer for Linux in Rust, with TCP and UDP multicast/unicast mirroring.
+//!
 //! # ringfire
 //!
-//! Ultra-low-latency, zero-copy lock-free Inter-Process Communication (IPC)
-//! ring buffer and shared memory bus for Linux.
+//! Strictly Linux-only (`/dev/shm`, `sys_futex`, `sys_membarrier`) inter-process communication
+//! ring buffer, variable-length blob arena, and O(1) seqlock-backed Blackboard state table,
+//! designed as the cross-process counterpart to `rapidfire`.
 //!
-//! Designed as the high-performance cross-process counterpart to `rapidfire`,
-//! operating over memory-mapped `/dev/shm` files with 128-byte cache-line aligned headers,
-//! atomic release/acquire synchronization, `LatestWins` lossy overflow handling,
-//! configurable wait strategies (BusySpin, YieldBackoff, Futex sleep while idle),
-//! and an O(1) seqlock-backed Blackboard state table.
+//! Operates over memory-mapped `/dev/shm` files with 128-byte cache-line aligned headers,
+//! atomic release/acquire synchronization, `LatestWins` lossy overflow handling or
+//! `LosslessBackpressure`, selectable wait strategies (`BusySpin`, `YieldBackoff`, `FutexWait`),
+//! and cross-host ring mirroring over TCP, UDP multicast, or UDP unicast.
+//!
+//! - Project overview: <https://prod.codes/projects/ringfire/>
+//! - Network mirroring architecture: <https://prod.codes/blog/ringfire-the-ring-itself-on-the-other-machine/>
+//! - Author: [Alexander Panasenko](https://prod.codes/about/)
 
 #[cfg(not(target_os = "linux"))]
 compile_error!("ringfire is strictly Linux-only (requires /dev/shm, sys_futex, and sys_membarrier)");

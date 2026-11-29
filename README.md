@@ -6,7 +6,10 @@
 [![License](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue.svg)](LICENSE-MIT)
 [![Rust](https://img.shields.io/badge/rust-1.88%2B-brightgreen.svg)](https://www.rust-lang.org)
 
-**`ringfire`** is an ultra-low-latency, zero-copy, lock-free **Inter-Process Communication (IPC)** ring buffer and shared memory state bus for Linux, and since v0.5.0 it mirrors a ring to other hosts with the same sequence numbers.
+**`ringfire`** is a lock-free **Inter-Process Communication (IPC)** ring buffer and shared-memory state bus for Linux in Rust, with cross-host ring mirroring over TCP, UDP multicast, and UDP unicast preserving the same sequence numbers.
+
+- **Project overview**: [prod.codes/projects/ringfire](https://prod.codes/projects/ringfire/)
+- **Network mirroring architecture**: [ringfire: the ring itself, on the other machine](https://prod.codes/blog/ringfire-the-ring-itself-on-the-other-machine/)
 
 It is engineered for high-frequency trading (HFT) engines, real-time market data ingestion, telemetry buses, and performance-critical distributed pipelines where microsecond socket latencies and kernel overhead are unacceptable.
 
@@ -58,9 +61,10 @@ are a different-host measurement, not a before/after speed comparison. Historica
 Ryzen and LAN/WAN results remain below with their original context; per-stage network
 measurements used a timestamp-before-lock harness and await remeasurement.
 
-**Production test coverage: 96.67% of lines** in the Linux ARM all-features run,
-including CLI, FFI and replication. CI enforces a 95% minimum and uploads its report.
-[Coverage scope, per-file results and limitations](docs/testing.md).
+**Production test coverage: 98.07% of lines** on Linux x86-64 CI (5,144 / 5,245) and
+**98.06%** on Linux AArch64 (5,215 / 5,318) in the v0.5.3 all-features run, including
+CLI, FFI and replication. CI enforces a 98% minimum (`--fail-under-lines 98`) and
+uploads its report. [Coverage scope and methodology](docs/testing.md).
 
 **Network mirrors — historical measurements** (v0.5.0): the same ring, with the same sequence numbers, on other
 hosts. Readers there attach to it as if it were local.
@@ -613,7 +617,7 @@ lapped could accept a half-overwritten payload; the regression suite now hammers
 
 - **`BusySpin`**: Polls continuously with `core::hint::spin_loop()`, consuming a core while idle.
 - **`YieldBackoff`**: Spins for $K$ iterations then calls `std::thread::yield_now()`. Wake-up latency depends on scheduling and load.
-- **`FutexWait`**: Sleeps on Linux `futex` when the queue is idle (timed sleep elsewhere). The consumer uses an asymmetric memory barrier before sleeping on supported Linux kernels. Sleeps remain bounded (10 ms when no timeout is set); latency depends on scheduling and the configured spin limit.
+- **`FutexWait`**: Sleeps on Linux `futex` when the queue is idle. The consumer uses an asymmetric memory barrier before sleeping on supported Linux kernels. Sleeps remain bounded (10 ms when no timeout is set); latency depends on scheduling and the configured spin limit.
 
 ---
 
