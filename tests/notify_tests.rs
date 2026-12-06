@@ -871,6 +871,17 @@ fn blocked_io_uring_is_reported_and_blocking_receives_still_work() {
 }
 
 #[test]
+fn blocked_io_uring_register_is_reported() {
+    if env::<String>("RF_CHILD").is_none() {
+        return run_blocked_child("blocked_io_uring_register_is_reported");
+    }
+    // io_uring_setup still works, but the operation probe cannot run.
+    block_syscall(libc::SYS_io_uring_register);
+    let text = check_support().unwrap_err().to_string();
+    assert!(text.contains("IORING_REGISTER_PROBE failed"), "{text}");
+}
+
+#[test]
 fn blocked_membarrier_is_reported_and_producers_fall_back_to_a_fence() {
     if env::<String>("RF_CHILD").is_none() {
         return run_blocked_child(

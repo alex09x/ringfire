@@ -324,6 +324,9 @@ fn arena_empty_bounds_and_overwrite_contract() {
             provided: 2
         })
     ));
+    let mut out = [0u8; 8];
+    assert_eq!(arena.read_blob(r, &mut out).unwrap(), 6);
+    assert_eq!(&out[..6], b"abcdef");
     let invalid = BlobRef {
         offset: 255,
         len: 2,

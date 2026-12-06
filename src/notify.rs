@@ -101,12 +101,12 @@ fn probe() -> std::result::Result<IoUring, String> {
     ring.submitter()
         .register_probe(&mut ops)
         .map_err(|e| format!("IORING_REGISTER_PROBE failed ({e})"))?;
-    require_ops(|code| ops.is_supported(code))?;
+    require_ops(&|code| ops.is_supported(code))?;
     Ok(ring)
 }
 
 /// Fails unless the kernel supports every io_uring operation a wait uses.
-fn require_ops(is_supported: impl Fn(u8) -> bool) -> std::result::Result<(), String> {
+fn require_ops(is_supported: &dyn Fn(u8) -> bool) -> std::result::Result<(), String> {
     for (code, name) in [
         (opcode::FutexWaitV::CODE, "IORING_OP_FUTEX_WAITV"),
         (opcode::AsyncCancel::CODE, "IORING_OP_ASYNC_CANCEL"),
@@ -408,24 +408,5 @@ impl<'a, S: AsRef<[&'a mut dyn WaitTarget]>> Drop for Wait<'a, S> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn missing_operations_name_the_kernel_requirement() {
-        let err = require_ops(|_| false).unwrap_err();
-        assert!(
-            err.contains("IORING_OP_FUTEX_WAITV") && err.contains("Linux 6.7"),
-            "{err}"
-        );
-        assert!(require_ops(|_| true).is_ok());
-    }
-
-    #[test]
-    fn only_unexpected_completion_codes_are_errors() {
-        for res in [0, 1, -libc::EAGAIN, -libc::ECANCELED, -libc::EINTR] {
-            assert!(completion_result(res).is_ok(), "{res}");
-        }
-        assert!(completion_result(-libc::EINVAL).is_err());
-    }
-}
+#[path = "../tests/unit/notify.rs"]
+mod tests;

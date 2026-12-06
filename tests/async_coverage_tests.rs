@@ -10,7 +10,7 @@
 
 #![cfg(feature = "tokio")]
 use futures_core::Stream;
-use ringfire::notify::{check_support, MAX_WAIT_TARGETS};
+use ringfire::notify::{MAX_WAIT_TARGETS, check_support};
 use ringfire::*;
 use std::future::{Future, poll_fn};
 use std::os::unix::fs::FileExt;
@@ -44,7 +44,10 @@ impl Drop for Dir {
 
 /// Consumers currently counted as asleep on the ring.
 fn sleepers(target: &impl WaitTarget) -> u32 {
-    target.ring_header().waiting_consumers.load(Ordering::SeqCst)
+    target
+        .ring_header()
+        .waiting_consumers
+        .load(Ordering::SeqCst)
 }
 
 const LIMIT: Duration = Duration::from_secs(5);
@@ -55,7 +58,9 @@ async fn async_receive_sleeps_until_publish_and_preserves_values() {
     let path = d.path("ring");
     let mut p = RingProducer::<u64>::create(&path, 4).unwrap();
     let observer = RingConsumer::<u64>::attach(&path).unwrap();
-    let mut c = AsyncRingConsumer::<u64>::attach(&path).unwrap().with_spins(2);
+    let mut c = AsyncRingConsumer::<u64>::attach(&path)
+        .unwrap()
+        .with_spins(2);
     assert_eq!(
         (c.capacity(), c.cursor(), c.lag(), c.lapped_count()),
         (4, 1, 0, 0)
@@ -65,15 +70,25 @@ async fn async_receive_sleeps_until_publish_and_preserves_values() {
 
     let mut recv = Box::pin(c.recv());
     assert!(recv.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(sleepers(&observer), 1, "the pending receive sleeps on the ring");
+    assert_eq!(
+        sleepers(&observer),
+        1,
+        "the pending receive sleeps on the ring"
+    );
     p.push(&41);
-    assert_eq!(tokio::time::timeout(LIMIT, recv).await.unwrap().unwrap(), 41);
+    assert_eq!(
+        tokio::time::timeout(LIMIT, recv).await.unwrap().unwrap(),
+        41
+    );
     assert_eq!(sleepers(&observer), 0);
 
     let mut recv = Box::pin(c.recv_detailed());
     assert!(recv.as_mut().poll(&mut cx).is_pending());
     p.push(&42);
-    assert_eq!(tokio::time::timeout(LIMIT, recv).await.unwrap().unwrap(), (42, 0));
+    assert_eq!(
+        tokio::time::timeout(LIMIT, recv).await.unwrap().unwrap(),
+        (42, 0)
+    );
 
     let mut buf = [0; 4];
     let mut recv = Box::pin(c.recv_batch(&mut buf));
@@ -113,7 +128,9 @@ async fn spinning_catches_a_publish_without_sleeping() {
     let d = Dir::new();
     let path = d.path("ring");
     let mut p = RingProducer::<u64>::create(&path, 8).unwrap();
-    let mut c = AsyncRingConsumer::<u64>::attach(&path).unwrap().with_spins(u32::MAX);
+    let mut c = AsyncRingConsumer::<u64>::attach(&path)
+        .unwrap()
+        .with_spins(u32::MAX);
     let writer = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(2));
         p.push(&3);
@@ -129,17 +146,29 @@ async fn dropped_waits_release_their_registration_and_lose_nothing() {
     let path = d.path("ring");
     let mut p = RingProducer::<u64>::create(&path, 64).unwrap();
     let observer = RingConsumer::<u64>::attach(&path).unwrap();
-    let mut c = AsyncRingConsumer::<u64>::attach(&path).unwrap().with_spins(0);
+    let mut c = AsyncRingConsumer::<u64>::attach(&path)
+        .unwrap()
+        .with_spins(0);
     let mut cx = Context::from_waker(Waker::noop());
     for value in 1..=20u64 {
         let mut recv = Box::pin(c.recv());
         assert!(recv.as_mut().poll(&mut cx).is_pending());
         assert_eq!(sleepers(&observer), 1);
         drop(recv);
-        assert_eq!(sleepers(&observer), 0, "a dropped receive left its registration");
+        assert_eq!(
+            sleepers(&observer),
+            0,
+            "a dropped receive left its registration"
+        );
         // Published while nobody waits: the next receive still returns it.
         p.push(&value);
-        assert_eq!(tokio::time::timeout(LIMIT, c.recv()).await.unwrap().unwrap(), value);
+        assert_eq!(
+            tokio::time::timeout(LIMIT, c.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+            value
+        );
     }
 
     // A stream wait in progress is cancelled when a direct wait takes over...
@@ -147,7 +176,11 @@ async fn dropped_waits_release_their_registration_and_lose_nothing() {
     assert_eq!(sleepers(&observer), 1);
     let mut wait = Box::pin(c.wait());
     assert!(wait.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(sleepers(&observer), 1, "the stream's registration was replaced");
+    assert_eq!(
+        sleepers(&observer),
+        1,
+        "the stream's registration was replaced"
+    );
     p.push(&21);
     tokio::time::timeout(LIMIT, wait).await.unwrap().unwrap();
     assert_eq!(c.try_recv(), Some(21));
@@ -155,7 +188,11 @@ async fn dropped_waits_release_their_registration_and_lose_nothing() {
     assert!(Pin::new(&mut c).poll_next(&mut cx).is_pending());
     assert_eq!(sleepers(&observer), 1);
     drop(c);
-    assert_eq!(sleepers(&observer), 0, "a dropped stream left its registration");
+    assert_eq!(
+        sleepers(&observer),
+        0,
+        "a dropped stream left its registration"
+    );
 }
 
 #[tokio::test]
@@ -163,7 +200,9 @@ async fn stream_sleeps_until_publish_and_returns_to_fast_path() {
     let d = Dir::new();
     let path = d.path("ring");
     let mut p = RingProducer::<u64>::create(&path, 4).unwrap();
-    let mut c = AsyncRingConsumer::<u64>::attach(&path).unwrap().with_spins(1);
+    let mut c = AsyncRingConsumer::<u64>::attach(&path)
+        .unwrap()
+        .with_spins(1);
     let mut cx = Context::from_waker(Waker::noop());
     assert!(Pin::new(&mut c).poll_next(&mut cx).is_pending());
     assert!(Pin::new(&mut c).poll_next(&mut cx).is_pending());
@@ -216,7 +255,10 @@ async fn async_multiplexer_sleeps_on_every_channel_and_round_robins() {
     assert!(future.as_mut().poll(&mut cx).is_pending());
     assert_eq!(sleepers(&observer), 1);
     pb.push(&20);
-    assert_eq!(tokio::time::timeout(LIMIT, future).await.unwrap().unwrap(), (1, 20));
+    assert_eq!(
+        tokio::time::timeout(LIMIT, future).await.unwrap().unwrap(),
+        (1, 20)
+    );
     assert_eq!(sleepers(&observer), 0);
     pa.push_batch(&[10, 11]);
     pb.push(&21);
@@ -263,17 +305,27 @@ fn clear_notify_flag(path: &std::path::Path, attached: &impl WaitTarget) {
     assert_ne!(flags & FLAG_NOTIFIES_WAITERS, 0);
     let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
     let flags_offset = std::mem::offset_of!(RingHeader, flags) as u64;
-    file.write_all_at(&(flags & !FLAG_NOTIFIES_WAITERS).to_ne_bytes(), flags_offset)
-        .unwrap();
+    file.write_all_at(
+        &(flags & !FLAG_NOTIFIES_WAITERS).to_ne_bytes(),
+        flags_offset,
+    )
+    .unwrap();
 }
 
 #[test]
-fn stream_outside_a_runtime_reports_the_error() {
+fn stream_outside_a_runtime_reads_published_records_then_reports_the_error() {
     let d = Dir::new();
     let path = d.path("ring");
-    let _p = RingProducer::<u64>::create(&path, 4).unwrap();
+    let mut p = RingProducer::<u64>::create(&path, 4).unwrap();
     let mut c = AsyncRingConsumer::<u64>::attach(&path).unwrap();
     let mut cx = Context::from_waker(Waker::noop());
+    // A published record needs no notifier, so no runtime either.
+    p.push(&3);
+    assert!(matches!(
+        Pin::new(&mut c).poll_next(&mut cx),
+        Poll::Ready(Some(Ok(3)))
+    ));
+    // Sleeping does.
     assert!(matches!(
         Pin::new(&mut c).poll_next(&mut cx),
         Poll::Ready(Some(Err(RingfireError::NotifyUnavailable(_))))
@@ -312,10 +364,16 @@ async fn rings_without_wake_ups_are_refused_or_bounded() {
     ));
 
     let start = Instant::now();
-    assert!(matches!(c.recv_timeout(Duration::from_millis(40)), RecvStatus::Empty));
+    assert!(matches!(
+        c.recv_timeout(Duration::from_millis(40)),
+        RecvStatus::Empty
+    ));
     assert!(start.elapsed() >= Duration::from_millis(40));
     p.push(&9);
-    assert!(matches!(c.recv_timeout(Duration::from_secs(5)), RecvStatus::Ok(9)));
+    assert!(matches!(
+        c.recv_timeout(Duration::from_secs(5)),
+        RecvStatus::Ok(9)
+    ));
 }
 
 #[test]
@@ -326,7 +384,10 @@ fn recv_timeout_wakes_on_publish_and_reports_lapping() {
     let mut c = RingConsumer::<u64>::attach(&path).unwrap();
     assert!(matches!(c.recv_timeout(Duration::ZERO), RecvStatus::Empty));
     let start = Instant::now();
-    assert!(matches!(c.recv_timeout(Duration::from_millis(30)), RecvStatus::Empty));
+    assert!(matches!(
+        c.recv_timeout(Duration::from_millis(30)),
+        RecvStatus::Empty
+    ));
     assert!(start.elapsed() >= Duration::from_millis(30));
 
     let writer = std::thread::spawn(move || {
@@ -335,12 +396,21 @@ fn recv_timeout_wakes_on_publish_and_reports_lapping() {
         p
     });
     let start = Instant::now();
-    assert!(matches!(c.recv_timeout(Duration::from_secs(30)), RecvStatus::Ok(1)));
-    assert!(start.elapsed() < Duration::from_secs(10), "woke by timeout, not by the publish");
+    assert!(matches!(
+        c.recv_timeout(Duration::from_secs(30)),
+        RecvStatus::Ok(1)
+    ));
+    assert!(
+        start.elapsed() < Duration::from_secs(10),
+        "woke by timeout, not by the publish"
+    );
     let mut p = writer.join().unwrap();
     p.push_batch(&[2, 3, 4, 5, 6, 7]);
     assert!(matches!(
         c.recv_timeout(Duration::from_secs(1)),
-        RecvStatus::Lapped { skipped: 2, item: 4 }
+        RecvStatus::Lapped {
+            skipped: 2,
+            item: 4
+        }
     ));
 }
