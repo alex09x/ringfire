@@ -1,7 +1,7 @@
 [package]
 name = "ringfire"
 authors = ["alex09x <alex@prod.codes>"]
-version = "0.5.3"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Lock-free shared-memory IPC ring buffer and state bus for Linux in Rust, with TCP and UDP multicast/unicast mirroring across hosts"

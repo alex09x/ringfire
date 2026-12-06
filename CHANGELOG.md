@@ -5,7 +5,7 @@ All notable changes to `ringfire` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.6.0] - 2026-12-06
 
 ### Added
 - `FutexNotifier` (module `notify`, `tokio` feature): sleeps a Tokio task on up to 128 rings
@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI, `scripts/coverage.sh` and the benchmark scripts build with [Mitts](https://mittsbuild.com)
   instead of Cargo. The coverage report is now the per-file LLVM JSON summary
   (`target/coverage/coverage.json`); the HTML report is gone.
+- Synchronized Python package version to 0.6.0.
 
 ## [0.5.3] - 2026-09-27
 
