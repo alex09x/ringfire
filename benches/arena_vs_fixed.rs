@@ -3,7 +3,7 @@
 //! Every receive bench has its own ring and times only the receives: the messages it
 //! reads are pushed before the timer starts (`support::timed_chunks`), each receive must
 //! return the next message (its sequence is in the payload's first 8 bytes), and neither
-//! the ring nor the arena ever laps the reader. `cargo bench --bench arena_vs_fixed`
+//! the ring nor the arena ever laps the reader. Run with `mitts bench --bench arena_vs_fixed`.
 
 mod support;
 

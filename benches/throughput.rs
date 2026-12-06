@@ -2,7 +2,7 @@
 //!
 //! Receive benches time only the receives: the messages they read are pushed before the
 //! timer starts (`support::timed_chunks`), each receive must return the next message in
-//! sequence, and the ring never laps the reader. `cargo bench --bench throughput`
+//! sequence, and the ring never laps the reader. Run with `mitts bench --bench throughput`.
 
 mod support;
 

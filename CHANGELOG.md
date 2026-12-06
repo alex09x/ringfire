@@ -44,6 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   barrier.
 - `FutexWait` caps each sleep at 10 ms on rings without `FLAG_NOTIFIES_WAITERS`, as their
   producers never wake sleepers.
+- CI, `scripts/coverage.sh` and the benchmark scripts build with [Mitts](https://mittsbuild.com)
+  instead of Cargo. The coverage report is now the per-file LLVM JSON summary
+  (`target/coverage/coverage.json`); the HTML report is gone.
 
 ## [0.5.3] - 2026-09-27
 

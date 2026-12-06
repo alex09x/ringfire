@@ -15,8 +15,8 @@
 //! sleeps in the kernel, then one record stamped with `CLOCK_MONOTONIC` is published.
 //! Each consumer records the time from that stamp until it holds the record.
 //!
-//! ```text
-//! cargo run --release --example wake_latency -- [--samples 500] [--consumers 1,8,32] [--modes async,blocking]
+//! ```sh
+//! mitts run --release --example wake_latency -- [--samples 500] [--consumers 1,8,32] [--modes async,blocking]
 //! ```
 
 use memmap2::MmapMut;

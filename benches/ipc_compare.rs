@@ -8,7 +8,7 @@
 //! Every wait here is bounded: a per-mechanism [`Watchdog`] aborts the process when the whole case exceeds its deadline, so a peer that stays alive but stops making progress cannot hang the
 //! bench (unlike [`AbortOnPanic`], which only covers a peer that panics).
 //!
-//! `cargo bench --bench ipc_compare`
+//! Run with `mitts bench --bench ipc_compare`.
 
 mod support;
 

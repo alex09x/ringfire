@@ -1,3 +1,10 @@
+# ringfire — CI: lint, tests, coverage and benchmark harnesses, built with Mitts
+# Copyright (c) 2026 Alexander Panasenko
+# Contact: alex@prod.codes
+# Author: https://prod.codes/about/
+# Project: https://github.com/alex09x/ringfire
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 name: CI
 
 on:
@@ -5,9 +12,14 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
+  # The installer takes the latest stable Mitts release.
+  MITTS_NO_SOURCE_FALLBACK: "1"
 
 jobs:
   test:
@@ -16,29 +28,37 @@ jobs:
       fail-fast: false
       matrix:
         # x86-64 (TSO) and AArch64, where missing fences actually bite. Linux only:
-        # ringfire targets /dev/shm, futex and membarrier.
+        # ringfire targets /dev/shm, futex, membarrier and io_uring.
         os: [ubuntu-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - uses: Swatinem/rust-cache@v2
+      - name: Install Mitts
+        run: |
+          set -eu
+          curl -fsSL https://mittsbuild.com/install.sh -o "$RUNNER_TEMP/mitts-install.sh"
+          MITTS_INSTALL_ROOT="$HOME/.local" sh "$RUNNER_TEMP/mitts-install.sh"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/mitts" --version
       - name: Clippy (default features)
-        run: cargo clippy --all-targets -- -D warnings
+        run: mitts clippy --all-targets -- -D warnings
       - name: Clippy (no tokio)
-        run: cargo clippy --all-targets --no-default-features -- -D warnings
+        run: mitts clippy --all-targets --no-default-features -- -D warnings
       - name: Test (debug)
-        run: cargo test --no-fail-fast
+        run: mitts test --no-fail-fast
       - name: Test (release)
-        run: cargo test --release --no-fail-fast
+        run: mitts test --release --no-fail-fast
       - name: Test (no tokio)
-        run: cargo test --no-default-features --no-fail-fast
+        run: mitts test --no-default-features --no-fail-fast
       - name: README quickstart
-        run: cargo run --release --example quickstart
+        run: mitts run --release --example quickstart
       - name: Benches compile
-        run: cargo bench --no-run
+        run: mitts bench --no-run
 
   coverage:
     name: coverage (98% lines)
@@ -46,13 +66,18 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: llvm-tools-preview
-      - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-llvm-cov@0.9.1
+      - name: Install Mitts
+        run: |
+          set -eu
+          curl -fsSL https://mittsbuild.com/install.sh -o "$RUNNER_TEMP/mitts-install.sh"
+          MITTS_INSTALL_ROOT="$HOME/.local" sh "$RUNNER_TEMP/mitts-install.sh"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/mitts" --version
       - name: Coverage and threshold
         run: bash scripts/coverage.sh
       - name: Upload coverage report
@@ -69,8 +94,16 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - name: Install Mitts
+        run: |
+          set -eu
+          curl -fsSL https://mittsbuild.com/install.sh -o "$RUNNER_TEMP/mitts-install.sh"
+          MITTS_INSTALL_ROOT="$HOME/.local" sh "$RUNNER_TEMP/mitts-install.sh"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/mitts" --version
       - name: Validate benchmark execution and delivery
         run: bash scripts/bench-smoke.sh
       - name: Upload smoke logs

@@ -1,6 +1,6 @@
 //! Round trip of an 8-byte ping between two threads over two rings, both sides busy
 //! polling. One iteration = one round trip; exactly one ping is in flight, so every reply
-//! must carry the sequence just sent. `cargo bench --bench latency`
+//! must carry the sequence just sent. Run with `mitts bench --bench latency`.
 
 mod support;
 

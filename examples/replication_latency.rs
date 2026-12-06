@@ -9,8 +9,8 @@
 //! Every phase ends when its last record arrives or after an idle timeout, so a lost
 //! record is reported as a loss instead of hanging the run.
 //!
-//! ```text
-//! cargo run --release --example replication_latency [-- --paced-us 100 --samples 20000]
+//! ```sh
+//! mitts run --release --example replication_latency [-- --paced-us 100 --samples 20000]
 //!     [--burst 2000000] [--idle-ms 2000] [--multicast 239.255.0.1:7401 --iface LOCAL_ADDR]
 //! ```
 

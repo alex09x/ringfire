@@ -1,27 +1,28 @@
 # Tests and coverage
 
-Run `cargo test --all-features`, `cargo test --release --all-features` and
-`cargo test --no-default-features` on Linux. The CI matrix exercises x86-64 and
+Run `mitts test --all-features`, `mitts test --release --all-features` and
+`mitts test --no-default-features` on Linux. The CI matrix exercises x86-64 and
 AArch64. C interoperability requires `cc`; Python interoperability requires
 Python 3. Network tests use loopback TCP/UDP and a multicast-capable local route.
 Missing required prerequisites must not be reported as successful validation.
 
 ## Coverage contract
 
-Install `cargo-llvm-cov` 0.9.1 and the Rust `llvm-tools-preview` component, then run:
+Install [Mitts](https://mittsbuild.com) and the Rust `llvm-tools-preview` component, then run:
 
 ```sh
 bash scripts/coverage.sh
 ```
 
-The gate requires **at least 95% line coverage** of production Rust source under
+The gate requires **at least 98% line coverage** of production Rust source under
 `src/`, including the CLI, FFI, optional Tokio wrapper and replication. It runs a
 clean instrumented `--all-features --tests` build; test bodies live under `tests/`
 and are excluded along with examples and benchmark harnesses. No production
-module or error branch is removed from the denominator. The script writes raw
-LLVM JSON and an HTML report to `target/coverage/`, uploaded by CI.
+module or error branch is removed from the denominator. The script writes the
+per-file LLVM JSON summary to `target/coverage/coverage.json`, uploaded by CI, and
+prints the line, function and region totals.
 
-This is line coverage on the measured Linux architecture, not a claim of 95%
+This is line coverage on the measured Linux architecture, not a claim of 98%
 branch coverage, C/Python source coverage or exhaustive concurrency interleavings.
 Doctests and the no-default-features/release configurations run separately; their
 profiles are not merged into the coverage percentage. Keeping one configuration

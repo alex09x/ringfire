@@ -1,5 +1,5 @@
 //! Uncontended O(1) blackboard read and write of one slot (no concurrent writer while
-//! reading). `cargo bench --bench blackboard`
+//! reading). Run with `mitts bench --bench blackboard`.
 
 mod support;
 

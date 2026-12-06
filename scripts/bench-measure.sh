@@ -31,11 +31,11 @@ printf 'Reports: %s\n' "$OUTPUT"
     done
 } >"$OUTPUT/environment.txt"
 # Compilation is outside measurement time. No configuration is changed on the host.
-timeout --kill-after=5 600 cargo bench --locked --no-run >"$OUTPUT/build.log" 2>&1
+timeout --kill-after=5 600 mitts bench --locked --no-run >"$OUTPUT/build.log" 2>&1
 for ((pass=1; pass<=RUNS; pass++)); do
     for bench in throughput arena_vs_fixed blackboard latency ipc_compare; do
         echo "Run $pass/$RUNS: $bench"
-        timeout --kill-after=5 900 taskset -c "$CORES" cargo bench --locked --bench "$bench" -- \
+        timeout --kill-after=5 900 taskset -c "$CORES" mitts bench --locked --bench "$bench" -- \
             --warm-up-time "$WARMUP" --measurement-time "$MEASUREMENT" \
             --sample-size "$SAMPLES" --noplot --save-baseline "repeat-$pass" \
             >"$OUTPUT/$pass-$bench.log" 2>&1

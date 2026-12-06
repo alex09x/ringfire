@@ -177,7 +177,7 @@ the status of every published figure: [docs/benchmarking.md](docs/benchmarking.m
 
 ## 📦 Quickstart (Rust)
 
-All snippets below are compiled and run in CI as [`examples/quickstart.rs`](examples/quickstart.rs) (`cargo run --example quickstart`).
+All snippets below are compiled and run in CI as [`examples/quickstart.rs`](examples/quickstart.rs) (`mitts run --example quickstart`).
 
 ### 1. Producer: Publish Fixed-Size Binary Records
 
@@ -471,19 +471,19 @@ The bundled `ringfire` binary provides real-time terminal monitoring and inspect
 
 ```bash
 # View buffer configuration, sequence counters, and registered consumer lag
-cargo run --bin ringfire -- stat /dev/shm/hft_ticker_stream
+mitts run --bin ringfire -- stat /dev/shm/hft_ticker_stream
 
 # Machine-readable JSON output for automated telemetry:
-cargo run --bin ringfire -- stat /dev/shm/hft_ticker_stream --json
+mitts run --bin ringfire -- stat /dev/shm/hft_ticker_stream --json
 
 # Real-time interactive terminal dashboard with msg/s and MB/s throughput:
-cargo run --bin ringfire -- top /dev/shm/hft_ticker_stream --interval-ms 500
+mitts run --bin ringfire -- top /dev/shm/hft_ticker_stream --interval-ms 500
 
 # Dump recent slots and payloads in hex or ASCII:
-cargo run --bin ringfire -- dump /dev/shm/hft_ticker_stream --tail 10 --hex
+mitts run --bin ringfire -- dump /dev/shm/hft_ticker_stream --tail 10 --hex
 
 # Clean up dead reader slots from crashed processes:
-cargo run --bin ringfire -- prune /dev/shm/hft_ticker_stream
+mitts run --bin ringfire -- prune /dev/shm/hft_ticker_stream
 ```
 
 ---

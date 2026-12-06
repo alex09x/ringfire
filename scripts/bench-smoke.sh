@@ -32,9 +32,9 @@ trap 'exit 143' TERM
 BASE=${SMOKE_PORT_BASE:-$((20000 + ($$ % 1000) * 30))}
 TIMEOUT=${SMOKE_TIMEOUT:-120}
 # Compilation is bounded separately; the execution deadline must not depend on a cold cache.
-timeout 600 cargo bench --locked --no-run
-timeout "$TIMEOUT" cargo bench --locked -- --test >"$LOG_DIR/criterion.log" 2>&1
-timeout 600 cargo build --locked --release --examples
+timeout 600 mitts bench --locked --no-run
+timeout "$TIMEOUT" mitts bench --locked -- --test >"$LOG_DIR/criterion.log" 2>&1
+timeout 600 mitts build --locked --release --examples
 EX="$TARGET_DIR/release/examples"
 run() {
     local name=$1; shift

@@ -1,6 +1,6 @@
 //! Runnable versions of the README quickstart snippets (kept in sync by CI building examples).
 //!
-//! `cargo run --example quickstart`
+//! Run with `mitts run --example quickstart`.
 
 use ringfire::{
     BlackboardConsumer, BlackboardProducer, BlobConsumer, BlobProducerBuilder, BusySpin,

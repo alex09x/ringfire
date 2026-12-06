@@ -89,11 +89,11 @@ Full run (the bench profile inherits `[profile.release]`: `opt-level = 3`, fat L
 codegen unit):
 
 ```text
-cargo bench --locked --bench throughput
-cargo bench --locked --bench arena_vs_fixed
-cargo bench --locked --bench latency
-cargo bench --locked --bench blackboard
-cargo bench --locked --bench ipc_compare
+mitts bench --locked --bench throughput
+mitts bench --locked --bench arena_vs_fixed
+mitts bench --locked --bench latency
+mitts bench --locked --bench blackboard
+mitts bench --locked --bench ipc_compare
 ```
 
 Compare against a saved baseline with `-- --save-baseline NAME` and
@@ -101,7 +101,7 @@ Compare against a saved baseline with `-- --save-baseline NAME` and
 
 ## Replication examples
 
-Build with `cargo build --release --examples`. Ring files carry the process ID in their
+Build with `mitts build --release --examples`. Ring files carry the process ID in their
 names and are removed at the end of a run. Finite measurement roles have receive deadlines; pongers normally serve until stopped,
 or exit on peer close with `--exit-on-close 1`. Wrap external network experiments in
 `timeout` as well. A mirror failure makes the measurement process exit with status 1.
