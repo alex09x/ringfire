@@ -22,6 +22,11 @@ pub const FLAG_WITH_REGISTRY: u32 = 0x0200;
 /// or resynchronized after a gap. Readers skip to the next message present instead of
 /// waiting for a sequence that will never be written.
 pub const FLAG_SPARSE: u32 = 0x0400;
+/// The ring's producers wake every sleeping consumer after each publish, with the memory
+/// ordering that lets a consumer sleep without a timeout. Every ring created by this crate
+/// (ringfire 0.6 and newer, including the C ABI and network mirrors) carries it; rings
+/// written by the Python producer or by older releases do not.
+pub const FLAG_NOTIFIES_WAITERS: u32 = 0x0800;
 
 /// Slot sequence value stored while a writer is overwriting the slot payload.
 ///
@@ -112,7 +117,7 @@ impl RingHeader {
                 mask: l.capacity - 1,
                 write_seq: AtomicU64::new(0),
                 claim_seq: AtomicU64::new(l.claim_seq),
-                flags: l.flags,
+                flags: l.flags | FLAG_NOTIFIES_WAITERS,
                 futex_word: AtomicU32::new(0),
                 waiting_consumers: AtomicU32::new(0),
                 _align_pad: 0,

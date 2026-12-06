@@ -211,28 +211,101 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-### 2. Tokio Async Consumer: Cooperative Non-Blocking Streaming
+### 2. Tokio Async Consumer, Woken by the Producer
 
-In async bots, busy loops starve the Tokio runtime. `AsyncRingConsumer` solves this with adaptive fast-path spinning, cooperative `tokio::task::yield_now()`, and 0% CPU idle sleep:
+On an empty ring `AsyncRingConsumer` re-checks a few times (32 by default, set with
+`with_spins`), then sleeps on an io_uring futex wait whose completion arrives on an eventfd
+that Tokio watches; no timer is involved. One publish wakes every sleeping consumer, in any
+process, with a single `FUTEX_WAKE`, and an idle consumer uses no CPU. The futures are
+cancel-safe: a wait dropped in a `tokio::select!` branch withdraws itself, and the next call
+returns any record published in the meantime.
 
 ```rust
 use ringfire::AsyncRingConsumer;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Fails with `NotifyUnavailable` where io_uring futex waits cannot be used (see below).
     let mut consumer = AsyncRingConsumer::<MarketTicker>::attach("/dev/shm/hft_ticker_stream")?;
-
-    println!("Attached async consumer. Streaming market data...");
-
     loop {
-        // Yields cooperatively to other Tokio tasks when no traffic is present
-        let ticker = consumer.recv().await;
-        // Process ticker without stalling the Tokio runtime
+        let (ticker, lost) = consumer.recv_detailed().await?;
+        if lost > 0 {
+            // The producer overwrote `lost` records before this consumer read them.
+        }
     }
 }
 ```
 
-### 3. Synchronous Low-Latency Consumer (Dedicated Cores)
+One task can sleep on several rings at once, of any record types (up to 128), through a
+`FutexNotifier`. It needs one notifier per task and uses `IORING_OP_FUTEX_WAITV`:
+
+```rust
+use ringfire::{FutexNotifier, RingConsumer};
+
+let mut market = RingConsumer::<MarketTicker>::attach("/dev/shm/market")?;
+let mut orders = RingConsumer::<OrderUpdate>::attach("/dev/shm/orders")?;
+let mut notifier = FutexNotifier::new()?;
+let mut heartbeat = tokio::time::interval(std::time::Duration::from_secs(1));
+loop {
+    tokio::select! {
+        woken = notifier.wait([&mut market, &mut orders]) => woken?,
+        _ = heartbeat.tick() => { /* timers keep running while both rings are idle */ }
+    }
+    while let Some(tick) = market.try_recv() { /* ... */ }
+    while let Some(order) = orders.try_recv() { /* ... */ }
+}
+```
+
+Async waits need Linux 6.7 or newer, io_uring allowed (the `kernel.io_uring_disabled` sysctl
+and seccomp profiles can block it; Docker's default profile does), the `membarrier` syscall,
+and a ring whose producer wakes sleepers: Rust and C producers from 0.6 set
+`FLAG_NOTIFIES_WAITERS`; the Python producer and older releases do not. Where any of these is
+missing, `attach` and `FutexNotifier::new` fail with `RingfireError::NotifyUnavailable`
+naming the reason instead of falling back to polling, and
+`ringfire::notify::check_support()` runs the same check at startup.
+
+`examples/wake_latency.rs` measures publish-to-wake latency. Each consumer runs in its own
+process, and one record is published while the ring is idle and every consumer is asleep.
+The table gives microseconds from the publish until a consumer holds the record, over 2,000
+samples, on an AMD Ryzen 9 7950X with Linux 6.8. "Last" is the slowest of the N consumers in
+each sample.
+
+| Consumer | N | p50 | p99 | last p50 | last p99 |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| async (`AsyncRingConsumer`) | 1 | 23.1 | 208.3 | 23.1 | 208.3 |
+| async | 8 | 8.6 | 29.2 | 27.4 | 33.4 |
+| async | 32 | 30.2 | 63.3 | 55.9 | 79.5 |
+| blocking (`recv_timeout`) | 1 | 4.6 | 18.8 | 4.6 | 18.8 |
+| blocking | 8 | 6.7 | 22.6 | 21.1 | 23.9 |
+| blocking | 32 | 15.4 | 50.4 | 43.4 | 63.3 |
+
+A sleeping consumer's core may enter a deep idle state, and waking it takes that state's exit
+latency. On an identical but otherwise idle machine, where cores reached C3 (350 µs exit), the
+8- and 32-consumer rows rose to between 200 and 400 µs in both modes. Where wake latency matters, limit
+idle states, for example by holding `/dev/cpu_dma_latency` open with a low value or with
+`cpupower idle-set -D 20`.
+
+### 3. Synchronous Consumers
+
+`recv_timeout` sleeps on the futex until a publish wakes the thread, or returns
+`RecvStatus::Empty` when the timeout passes, so a thread without Tokio can still run its
+timers and notice a silent producer:
+
+```rust
+use ringfire::{RecvStatus, RingConsumer};
+use std::time::Duration;
+
+let mut consumer = RingConsumer::<MarketTicker>::attach("/dev/shm/hft_ticker_stream")?;
+loop {
+    match consumer.recv_timeout(Duration::from_millis(100)) {
+        RecvStatus::Ok(ticker) => { /* ... */ }
+        RecvStatus::Lapped { skipped, item } => { /* `skipped` records were overwritten */ }
+        RecvStatus::Empty => { /* nothing published for 100 ms */ }
+    }
+}
+```
+
+On dedicated cores, spin instead:
 
 ```rust
 use ringfire::{RingConsumer, BusySpin};
@@ -277,7 +350,7 @@ producer.push(&raw_bytes);
 
 // Consumer reads the 64 bytes and decodes the struct (byte arrays are not aligned for it)
 let mut consumer = AsyncRingConsumer::<[u8; 64]>::attach("/dev/shm/raw_stream")?;
-let bytes: [u8; 64] = consumer.recv().await;
+let bytes: [u8; 64] = consumer.recv().await?;
 let ticker: MarketTicker = unsafe { std::ptr::read_unaligned(bytes.as_ptr().cast()) };
 ```
 
@@ -388,8 +461,8 @@ if let Some((channel_idx, ticker)) = mux.try_recv_any() {
     println!("Channel {} received ticker {}", channel_idx, ticker.asset_id);
 }
 
-// Or Tokio async multiplexing:
-// let (idx, ticker) = async_mux.recv_any().await;
+// Or Tokio async multiplexing, sleeping on every channel in one wait:
+// let (idx, ticker) = async_mux.recv_any().await?;
 ```
 
 ### 10. CLI Diagnostic & Monitoring Tool (`ringfire`)
@@ -617,7 +690,7 @@ lapped could accept a half-overwritten payload; the regression suite now hammers
 
 - **`BusySpin`**: Polls continuously with `core::hint::spin_loop()`, consuming a core while idle.
 - **`YieldBackoff`**: Spins for $K$ iterations then calls `std::thread::yield_now()`. Wake-up latency depends on scheduling and load.
-- **`FutexWait`**: Sleeps on Linux `futex` when the queue is idle. The consumer uses an asymmetric memory barrier before sleeping on supported Linux kernels. Sleeps remain bounded (10 ms when no timeout is set); latency depends on scheduling and the configured spin limit.
+- **`FutexWait`**: Sleeps on Linux `futex` when the queue is idle. Each publish wakes every sleeping consumer with one `FUTEX_WAKE`, and costs no syscall while nobody sleeps. The consumer uses an asymmetric memory barrier before sleeping, and the producer falls back to a full fence where `membarrier` is unavailable. Each sleep lasts at most the strategy's timeout (10 ms when none is set), and `recv_blocking` sleeps again until a record arrives; `recv_timeout` returns when its own timeout passes. On rings whose producer does not wake sleepers (the Python producer, releases before 0.6) every sleep is capped at 10 ms.
 
 ---
 

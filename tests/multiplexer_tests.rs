@@ -154,7 +154,7 @@ async fn test_async_multiplexer_tokio() {
     let mut sum_ch2 = 0u64;
 
     while received_count < 100 {
-        let (ch, val) = mux.recv_any().await;
+        let (ch, val) = mux.recv_any().await.unwrap();
         if ch == 0 {
             sum_ch1 += val;
         } else {

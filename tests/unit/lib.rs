@@ -214,7 +214,7 @@ async fn test_tokio_async_consumer() {
     let reader_task = tokio::spawn(async move {
         let mut received = Vec::new();
         for _ in 0..5 {
-            let msg = async_consumer.recv().await;
+            let msg = async_consumer.recv().await.unwrap();
             received.push(msg);
         }
         received

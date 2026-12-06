@@ -5,6 +5,46 @@ All notable changes to `ringfire` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `FutexNotifier` (module `notify`, `tokio` feature): sleeps a Tokio task on up to 128 rings
+  in one io_uring `FUTEX_WAITV`, with its completion delivered through an eventfd registered
+  on the ring and watched by Tokio. A dropped wait cancels the io_uring request and withdraws
+  its sleeper registration. Rings of different record types can share one wait.
+- `WaitTarget` trait, implemented by `RingConsumer` and `AsyncRingConsumer`, naming the ring
+  and the next sequence a waiter needs.
+- `RingConsumer::recv_timeout(Duration)`: sleeps on the futex until a publish or the timeout,
+  and returns `RecvStatus::Empty` when the timeout passes.
+- `notify::check_support()` and `RingfireError::NotifyUnavailable`. They report why async
+  waits cannot be used: kernel older than 6.7, io_uring disabled by sysctl or seccomp,
+  `membarrier` unavailable, no Tokio runtime, or a ring whose producer does not wake sleepers.
+- Header flag `FLAG_NOTIFIES_WAITERS` (`RINGFIRE_FLAG_NOTIFIES_WAITERS` in `ringfire.h`, also
+  `RINGFIRE_FLAG_SPARSE`), set by every Rust and C producer on ring creation.
+- `examples/wake_latency.rs`: publish-to-wake latency across processes for N sleeping
+  consumers, async and blocking.
+- Multi-process tests: 32 consumer processes woken by every publish (async and blocking),
+  a lost-wake-up stress with membarrier and fence producers, cancellation inside
+  `tokio::select!`, one wait over two rings, idle CPU use, and kernel features blocked by
+  seccomp.
+
+### Changed
+- **Breaking:** `AsyncRingConsumer` no longer polls. When the ring is empty it re-checks up to
+  `with_spins` times (default 32), then sleeps on an io_uring futex wait until the producer
+  publishes. Before, it yielded and then slept on a Tokio timer that rounded the 50 µs idle
+  sleep up to about 1 ms. `with_yields` and `with_idle_sleep` are removed.
+- **Breaking:** `AsyncRingConsumer::{attach, from_consumer}` fail with `NotifyUnavailable`
+  where async waits cannot work. `recv`, `recv_detailed` and `recv_batch` return `Result`,
+  the `Stream` yields `Result<T>`, `AsyncRingMultiplexer::recv_any` returns `Result` and
+  fails on an empty multiplexer instead of waiting forever. `AsyncRingConsumer::wait` waits
+  for a publish without reading it.
+- `AsyncRingMultiplexer::recv_any` sleeps on all channels in one wait.
+- A producer whose `membarrier` registration fails now issues a full fence before checking for
+  sleepers, so a consumer cannot miss its wake-up. The sleeping consumer also fences before its
+  barrier.
+- `FutexWait` caps each sleep at 10 ms on rings without `FLAG_NOTIFIES_WAITERS`, as their
+  producers never wake sleepers.
+
 ## [0.5.3] - 2026-09-27
 
 ### Added

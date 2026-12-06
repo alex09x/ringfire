@@ -47,7 +47,7 @@ async fn test_tokio_multi_task_cooperative_concurrency() {
 
         let mut expected_seq = 1u64;
         while total_received < total_messages {
-            let count = consumer.recv_batch(&mut batch_buf).await;
+            let count = consumer.recv_batch(&mut batch_buf).await.unwrap();
             for trade in batch_buf.iter().take(count) {
                 assert_eq!(trade.seq, expected_seq);
                 expected_seq += 1;

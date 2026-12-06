@@ -1,65 +1,60 @@
-use std::future::Future;
+/*
+ * ringfire — Lock-free shared-memory IPC ring buffer for Linux
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://github.com/alex09x/ringfire
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
 use std::path::Path;
 use std::pin::Pin;
 use std::task::{Context, Poll};
-use std::time::Duration;
 use futures_core::Stream;
-use tokio::time::Sleep;
 
 use crate::error::Result;
+use crate::header::RingHeader;
+use crate::notify::{check_ring, check_support, FutexNotifier, WaitState};
 use crate::spmc::{RecvStatus, RingConsumer};
+use crate::wait::{published, WaitTarget};
 
-/// Asynchronous wrapper around `RingConsumer<T>` for the Tokio runtime.
+/// Asynchronous `RingConsumer<T>` for the Tokio runtime, woken by the producer.
 ///
-/// Designed for high-frequency trading and market-data streaming in async bots:
-/// - **Ready Fast Path**: If a message is available, `recv()` returns without awaiting.
-/// - **Adaptive Spinning**: Spins briefly (`core::hint::spin_loop`) to catch incoming bursts without context switches.
-/// - **Cooperative Task Switching**: Calls `tokio::task::yield_now().await` when no traffic is present so other Tokio tasks (websockets, order management, REST APIs) are never starved.
-/// - **Idle Sleep**: Uses `tokio::time::sleep` during quiet periods to avoid continuous polling.
+/// When the ring is empty the consumer spins briefly to catch the rest of a burst, then
+/// sleeps on an io_uring futex wait (see [`FutexNotifier`]): no thread blocks, no timer
+/// polls, and the producer's publish wakes the task. Every future is safe to drop, e.g. as
+/// a `tokio::select!` branch; a message published meanwhile is read by the next call.
+///
+/// Needs Linux 6.7+ with io_uring allowed. [`attach`](Self::attach) fails with
+/// [`RingfireError::NotifyUnavailable`](crate::RingfireError::NotifyUnavailable) where it is
+/// not, and also on rings whose producer does not wake sleepers.
 pub struct AsyncRingConsumer<T: Copy + 'static> {
+    /// Created on the first wait, inside the runtime. Declared before `inner`, so a pending
+    /// stream wait is cancelled while the ring is still mapped.
+    notifier: Option<FutexNotifier>,
+    /// Wait in progress across `Stream::poll_next` calls.
+    stream_wait: WaitState,
     inner: RingConsumer<T>,
-    max_spins: u32,
-    max_yields: u32,
-    idle_sleep: Duration,
-    /// `Stream` backoff state: cooperative yields so far and the pending idle timer.
-    stream_yields: u32,
-    stream_sleep: Option<Pin<Box<Sleep>>>,
+    spins: u32,
 }
 
-impl<T: Copy + 'static> AsyncRingConsumer<T> {
+impl<T: Copy + Send + 'static> AsyncRingConsumer<T> {
     /// Attaches to a shared memory ring buffer at `path`.
     pub fn attach<P: AsRef<Path>>(path: P) -> Result<Self> {
-        let consumer = RingConsumer::attach(path)?;
-        Ok(Self::from_consumer(consumer))
+        Self::from_consumer(RingConsumer::attach(path)?)
     }
 
-    /// Wraps an existing `RingConsumer`.
-    pub fn from_consumer(inner: RingConsumer<T>) -> Self {
-        Self {
-            inner,
-            max_spins: 32,
-            max_yields: 8,
-            idle_sleep: Duration::from_micros(50),
-            stream_yields: 0,
-            stream_sleep: None,
-        }
+    /// Wraps an existing `RingConsumer`, checking that wake-up notifications work for it.
+    pub fn from_consumer(inner: RingConsumer<T>) -> Result<Self> {
+        check_support()?;
+        check_ring(inner.header_ref())?;
+        Ok(Self { notifier: None, stream_wait: WaitState::default(), inner, spins: 32 })
     }
 
-    /// Sets the maximum spin loop count before cooperatively yielding to Tokio.
+    /// Sets how many times an empty ring is re-checked with a spin hint before sleeping.
     pub fn with_spins(mut self, spins: u32) -> Self {
-        self.max_spins = spins;
-        self
-    }
-
-    /// Sets the maximum cooperative `yield_now()` count before entering async sleep.
-    pub fn with_yields(mut self, yields: u32) -> Self {
-        self.max_yields = yields;
-        self
-    }
-
-    /// Sets the idle sleep duration for long quiet periods.
-    pub fn with_idle_sleep(mut self, sleep: Duration) -> Self {
-        self.idle_sleep = sleep;
+        self.spins = spins;
         self
     }
 
@@ -75,91 +70,64 @@ impl<T: Copy + 'static> AsyncRingConsumer<T> {
         self.inner.recv_status()
     }
 
-    /// Asynchronously receives the next message, cooperatively yielding to Tokio when waiting.
-    pub async fn recv(&mut self) -> T {
-        let mut spins = 0;
-        let mut yields = 0;
-        loop {
-            if let Some(item) = self.inner.try_recv() {
-                return item;
-            }
-
-            if spins < self.max_spins {
-                spins += 1;
-                core::hint::spin_loop();
-                continue;
-            }
-
-            if yields < self.max_yields {
-                yields += 1;
-                tokio::task::yield_now().await;
-                continue;
-            }
-
-            tokio::time::sleep(self.idle_sleep).await;
-            spins = 0;
-            yields = 0;
+    /// Waits until a message is published, without reading it.
+    pub async fn wait(&mut self) -> Result<()> {
+        let Self { notifier, stream_wait, inner, .. } = self;
+        if notifier.is_none() {
+            *notifier = Some(FutexNotifier::new()?);
         }
+        let notifier = notifier.as_mut().unwrap();
+        stream_wait.disarm(notifier, [inner.header_ref()]);
+        notifier.wait([inner]).await
     }
 
-    /// Asynchronously receives the next message with explicit status.
-    pub async fn recv_detailed(&mut self) -> (T, u64) {
-        let mut spins = 0;
-        let mut yields = 0;
+    /// Spins up to `spins` times for the next publish; false if none arrived.
+    #[inline]
+    fn spin_for_publish(&self) -> bool {
+        let header = self.inner.header_ref();
+        (0..self.spins).any(|_| {
+            core::hint::spin_loop();
+            published(header, self.inner.cursor())
+        })
+    }
+
+    /// Spins briefly, then sleeps until the next publish.
+    async fn await_publish(&mut self) -> Result<()> {
+        if self.spin_for_publish() {
+            return Ok(());
+        }
+        self.wait().await
+    }
+
+    /// Receives the next message, sleeping until one is published.
+    pub async fn recv(&mut self) -> Result<T> {
+        self.recv_detailed().await.map(|(item, _)| item)
+    }
+
+    /// Receives the next message with the number of messages the producer overwrote before
+    /// they were read (0 when none were lost).
+    pub async fn recv_detailed(&mut self) -> Result<(T, u64)> {
         loop {
             match self.inner.recv_status() {
-                RecvStatus::Ok(item) => return (item, 0),
-                RecvStatus::Lapped { skipped, item } => return (item, skipped),
-                RecvStatus::Empty => {}
+                RecvStatus::Ok(item) => return Ok((item, 0)),
+                RecvStatus::Lapped { skipped, item } => return Ok((item, skipped)),
+                RecvStatus::Empty => self.await_publish().await?,
             }
-
-            if spins < self.max_spins {
-                spins += 1;
-                core::hint::spin_loop();
-                continue;
-            }
-
-            if yields < self.max_yields {
-                yields += 1;
-                tokio::task::yield_now().await;
-                continue;
-            }
-
-            tokio::time::sleep(self.idle_sleep).await;
-            spins = 0;
-            yields = 0;
         }
     }
 
-    /// Asynchronously drains up to `buf.len()` messages in a batch.
-    pub async fn recv_batch(&mut self, buf: &mut [T]) -> usize {
+    /// Receives between one and `buf.len()` messages, sleeping until at least one is
+    /// published. Lost messages show in [`lapped_count`](Self::lapped_count).
+    pub async fn recv_batch(&mut self, buf: &mut [T]) -> Result<usize> {
         if buf.is_empty() {
-            return 0;
+            return Ok(0);
         }
-
-        let mut spins = 0;
-        let mut yields = 0;
         loop {
             let count = self.inner.recv_batch(buf);
             if count > 0 {
-                return count;
+                return Ok(count);
             }
-
-            if spins < self.max_spins {
-                spins += 1;
-                core::hint::spin_loop();
-                continue;
-            }
-
-            if yields < self.max_yields {
-                yields += 1;
-                tokio::task::yield_now().await;
-                continue;
-            }
-
-            tokio::time::sleep(self.idle_sleep).await;
-            spins = 0;
-            yields = 0;
+            self.await_publish().await?;
         }
     }
 
@@ -198,37 +166,53 @@ impl<T: Copy + 'static> AsyncRingConsumer<T> {
     }
 }
 
-/// The stream never ends. While idle it follows the same backoff as [`AsyncRingConsumer::recv`]:
-/// a short spin, a few cooperative yields, then `idle_sleep` timer waits, so an idle
-/// stream sleeps between polls and spawns no tasks.
-impl<T: Copy + Unpin + 'static> Stream for AsyncRingConsumer<T> {
-    type Item = T;
+impl<T: Copy + 'static> Drop for AsyncRingConsumer<T> {
+    fn drop(&mut self) {
+        // Remove the stream's sleeper registration while `inner` keeps the ring mapped.
+        if let Some(notifier) = self.notifier.as_mut() {
+            self.stream_wait.disarm(notifier, [self.inner.header_ref()]);
+        }
+    }
+}
 
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let this = &mut *self;
+impl<T: Copy + Send + 'static> WaitTarget for AsyncRingConsumer<T> {
+    #[inline]
+    fn ring_header(&self) -> &RingHeader {
+        self.inner.header_ref()
+    }
+
+    #[inline]
+    fn next_sequence(&self) -> u64 {
+        self.inner.cursor()
+    }
+}
+
+/// The stream never ends; it yields `Err` only if the kernel wait fails. While the ring is
+/// empty the task sleeps until the producer publishes.
+impl<T: Copy + Send + Unpin + 'static> Stream for AsyncRingConsumer<T> {
+    type Item = Result<T>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let Self { notifier, stream_wait, inner, .. } = self.get_mut();
         loop {
-            if let Some(sleep) = this.stream_sleep.as_mut() {
-                if sleep.as_mut().poll(cx).is_pending() {
-                    return Poll::Pending;
+            if let Some(item) = inner.try_recv() {
+                // Woken: stop counting as asleep, so publishes made while the items are
+                // processed cost the producer no wake-up syscall.
+                if let Some(notifier) = notifier.as_mut() {
+                    stream_wait.disarm(notifier, [inner.header_ref()]);
                 }
-                this.stream_sleep = None;
-                this.stream_yields = 0;
+                return Poll::Ready(Some(Ok(item)));
             }
-
-            for _ in 0..=this.max_spins {
-                if let Some(item) = this.inner.try_recv() {
-                    this.stream_yields = 0;
-                    return Poll::Ready(Some(item));
+            if notifier.is_none() {
+                match FutexNotifier::new() {
+                    Ok(created) => *notifier = Some(created),
+                    Err(e) => return Poll::Ready(Some(Err(e))),
                 }
-                core::hint::spin_loop();
             }
-
-            if this.stream_yields < this.max_yields {
-                this.stream_yields += 1;
-                cx.waker().wake_by_ref();
-                return Poll::Pending;
+            let notifier = notifier.as_mut().unwrap();
+            if let Err(e) = std::task::ready!(stream_wait.poll(notifier, cx, &[&mut *inner])) {
+                return Poll::Ready(Some(Err(e)));
             }
-            this.stream_sleep = Some(Box::pin(tokio::time::sleep(this.idle_sleep)));
         }
     }
 }

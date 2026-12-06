@@ -150,23 +150,28 @@ pub use async_impl::AsyncRingMultiplexer;
 mod async_impl {
     use super::*;
     use crate::async_ring::AsyncRingConsumer;
+    use crate::notify::FutexNotifier;
+    use crate::wait::WaitTarget;
 
-    /// Asynchronous channel multiplexer for Tokio.
+    /// Asynchronous channel multiplexer for Tokio: one task sleeps on every channel's ring
+    /// in a single io_uring futex wait (at most [`MAX_WAIT_TARGETS`](crate::notify::MAX_WAIT_TARGETS) channels).
     pub struct AsyncRingMultiplexer<T: Copy + LayoutSignature + 'static> {
+        notifier: Option<FutexNotifier>,
         consumers: Vec<AsyncRingConsumer<T>>,
         names: Vec<String>,
         next_idx: usize,
     }
 
-    impl<T: Copy + LayoutSignature + 'static> Default for AsyncRingMultiplexer<T> {
+    impl<T: Copy + Send + LayoutSignature + 'static> Default for AsyncRingMultiplexer<T> {
         fn default() -> Self {
             Self::new()
         }
     }
 
-    impl<T: Copy + LayoutSignature + 'static> AsyncRingMultiplexer<T> {
+    impl<T: Copy + Send + LayoutSignature + 'static> AsyncRingMultiplexer<T> {
         pub fn new() -> Self {
             Self {
+                notifier: None,
                 consumers: Vec::new(),
                 names: Vec::new(),
                 next_idx: 0,
@@ -231,30 +236,20 @@ mod async_impl {
             None
         }
 
-        /// Asynchronously waits for a message on any multiplexed channel.
-        ///
-        /// Features adaptive fast-path spinning, cooperative `tokio::task::yield_now().await`,
-        /// and gentle sleep backoff to eliminate worker thread starvation.
-        pub async fn recv_any(&mut self) -> (usize, T) {
-            let mut spin_count = 0u32;
-            let mut yield_count = 0u32;
-
+        /// Waits for a message on any channel, sleeping until a producer publishes one.
+        /// Fails if there are no channels or more than
+        /// [`MAX_WAIT_TARGETS`](crate::notify::MAX_WAIT_TARGETS).
+        pub async fn recv_any(&mut self) -> Result<(usize, T)> {
             loop {
-                if let Some((idx, msg)) = self.try_recv_any() {
-                    return (idx, msg);
+                if let Some(found) = self.try_recv_any() {
+                    return Ok(found);
                 }
-
-                if spin_count < 64 {
-                    core::hint::spin_loop();
-                    spin_count += 1;
-                } else if yield_count < 16 {
-                    tokio::task::yield_now().await;
-                    yield_count += 1;
-                } else {
-                    tokio::time::sleep(std::time::Duration::from_micros(10)).await;
-                    spin_count = 0;
-                    yield_count = 0;
+                let Self { notifier, consumers, .. } = self;
+                if notifier.is_none() {
+                    *notifier = Some(FutexNotifier::new()?);
                 }
+                let targets = consumers.iter_mut().map(|c| c as &mut dyn WaitTarget).collect();
+                notifier.as_mut().unwrap().wait_vec(targets).await?;
             }
         }
     }

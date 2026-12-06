@@ -15,7 +15,7 @@ use crate::header::{
 use crate::registry::{ReaderRegistration, ReaderRegistry, DEFAULT_MAX_READERS};
 use crate::shm::create_backing_file;
 use crate::signature::LayoutSignature;
-use crate::wait::{wake_futex, WaitStrategy};
+use crate::wait::{sleep_for_publish, wake_futex, WaitStrategy, WaitTarget};
 
 /// Cleanup behavior for the shared memory file when the producer is dropped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -938,6 +938,27 @@ impl<T: Copy + LayoutSignature + 'static> RingConsumer<T> {
         }
     }
 
+    /// Reads the next message, sleeping in the kernel until one is published or `timeout`
+    /// elapses. Returns [`RecvStatus::Empty`] on timeout; [`RecvStatus::Lapped`] reports
+    /// messages the producer overwrote before they were read.
+    ///
+    /// The producer's wake-up ends the sleep at once. On rings whose producer never wakes
+    /// sleepers (the Python producer, releases before 0.6) each sleep lasts at most
+    /// [`FutexWait::SAFETY_TIMEOUT`](crate::FutexWait::SAFETY_TIMEOUT).
+    pub fn recv_timeout(&mut self, timeout: std::time::Duration) -> RecvStatus<T> {
+        let start = std::time::Instant::now();
+        loop {
+            let status = self.recv_status();
+            if !matches!(status, RecvStatus::Empty) {
+                return status;
+            }
+            let Some(left) = timeout.checked_sub(start.elapsed()).filter(|d| !d.is_zero()) else {
+                return RecvStatus::Empty;
+            };
+            sleep_for_publish(unsafe { &*self.header }, self.cursor, left);
+        }
+    }
+
     /// Jumps cursor directly to the latest published sequence, skipping any backlog.
     /// Returns the count of skipped messages.
     pub fn jump_to_latest(&mut self) -> u64 {
@@ -1080,6 +1101,24 @@ impl<T: Copy + LayoutSignature + 'static> RingConsumer<T> {
     #[inline]
     pub fn last_processed_sequence(&self) -> u64 {
         self.cursor.saturating_sub(1)
+    }
+
+    /// Header of the mapped ring.
+    #[inline]
+    pub(crate) fn header_ref(&self) -> &RingHeader {
+        unsafe { &*self.header }
+    }
+}
+
+impl<T: Copy + Send + 'static> WaitTarget for RingConsumer<T> {
+    #[inline]
+    fn ring_header(&self) -> &RingHeader {
+        self.header_ref()
+    }
+
+    #[inline]
+    fn next_sequence(&self) -> u64 {
+        self.cursor
     }
 }
 

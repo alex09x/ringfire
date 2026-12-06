@@ -507,7 +507,8 @@ fn r14_sequence_zero_is_not_lapped() {
     assert_eq!(consumer.lapped_count(), 0);
 }
 
-/// R15: an idle `Stream` consumer backs off to timer sleeps instead of busy-polling.
+/// R15: an idle `Stream` consumer sleeps until the producer wakes it: it neither wakes
+/// itself nor arms timers, and one publish wakes it.
 #[cfg(feature = "tokio")]
 #[tokio::test(flavor = "current_thread")]
 async fn r15_idle_stream_does_not_busy_poll() {
@@ -524,28 +525,25 @@ async fn r15_idle_stream_does_not_busy_poll() {
     }
 
     let path = tmp("stream");
-    let _producer = RingProducer::<u64>::create(&path, 16).unwrap();
+    let mut producer = RingProducer::<u64>::create(&path, 16).unwrap();
     let mut stream = ringfire::AsyncRingConsumer::<u64>::attach(&path)
         .unwrap()
-        .with_idle_sleep(Duration::from_millis(50));
+        .with_spins(0);
     let counter = Arc::new(Counter(AtomicUsize::new(0)));
     let waker = Waker::from(counter.clone());
     let mut cx = Context::from_waker(&waker);
 
-    // Poll until the stream stops self-waking (it has armed its idle timer).
-    let mut polls = 0;
-    loop {
-        let before = counter.0.load(Ordering::Relaxed);
-        assert!(matches!(Pin::new(&mut stream).poll_next(&mut cx), Poll::Pending));
-        polls += 1;
-        if counter.0.load(Ordering::Relaxed) == before {
-            break;
-        }
-        assert!(polls < 100, "stream keeps waking itself");
+    assert!(matches!(Pin::new(&mut stream).poll_next(&mut cx), Poll::Pending));
+    // While the ring is idle, nothing wakes the task.
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert_eq!(counter.0.load(Ordering::Relaxed), 0);
+    producer.push(&5);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while counter.0.load(Ordering::Relaxed) == 0 {
+        assert!(Instant::now() < deadline, "the publish did not wake the stream");
+        tokio::time::sleep(Duration::from_millis(1)).await;
     }
-    // While the timer is pending, nothing wakes the task.
-    tokio::time::sleep(Duration::from_millis(10)).await;
-    assert_eq!(counter.0.load(Ordering::Relaxed), polls - 1);
+    assert!(matches!(Pin::new(&mut stream).poll_next(&mut cx), Poll::Ready(Some(Ok(5)))));
 }
 
 /// R16: `FutexWait` never loses a wake-up. Both sides go to sleep immediately (no spin)

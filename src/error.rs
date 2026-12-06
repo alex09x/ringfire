@@ -44,6 +44,9 @@ pub enum RingfireError {
     Unsupported(&'static str),
     /// The replication peer violated the wire protocol.
     Protocol(&'static str),
+    /// Kernel wake-up notifications cannot be used here: io_uring futex operations or
+    /// `membarrier` are missing or blocked, or the ring's producer does not wake sleepers.
+    NotifyUnavailable(String),
 }
 
 impl fmt::Display for RingfireError {
@@ -107,6 +110,7 @@ impl fmt::Display for RingfireError {
             }
             Self::Unsupported(what) => write!(f, "Unsupported: {}", what),
             Self::Protocol(what) => write!(f, "Replication protocol error: {}", what),
+            Self::NotifyUnavailable(why) => write!(f, "Wake-up notifications unavailable: {}", why),
         }
     }
 }

@@ -37,6 +37,9 @@ extern "C" {
 #define RINGFIRE_FLAG_MODE_MPMC                 0x0020
 #define RINGFIRE_FLAG_WITH_ARENA                0x0100
 #define RINGFIRE_FLAG_WITH_REGISTRY             0x0200
+#define RINGFIRE_FLAG_SPARSE                    0x0400
+/* Set by producers that wake every sleeping consumer after each publish (ringfire >= 0.6). */
+#define RINGFIRE_FLAG_NOTIFIES_WAITERS          0x0800
 
 /**
  * @brief 128-byte aligned header placed at the beginning of the shared memory region.
