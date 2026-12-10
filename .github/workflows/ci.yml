@@ -60,6 +60,31 @@ jobs:
       - name: Benches compile
         run: mitts bench --no-run
 
+  check-macos:
+    name: check (macos-latest)
+    # Linux is the only supported platform. The crate still has to compile on macOS, so
+    # that crates depending on it can be type-checked there.
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Install Mitts
+        run: |
+          set -eu
+          curl -fsSL https://mittsbuild.com/install.sh -o "$RUNNER_TEMP/mitts-install.sh"
+          MITTS_INSTALL_ROOT="$HOME/.local" sh "$RUNNER_TEMP/mitts-install.sh"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/mitts" --version
+      - name: Clippy (default features)
+        run: mitts clippy --all-targets -- -D warnings
+      - name: Clippy (no tokio)
+        run: mitts clippy --all-targets --no-default-features -- -D warnings
+
   coverage:
     name: coverage (98% lines)
     runs-on: ubuntu-latest

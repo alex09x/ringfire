@@ -8,6 +8,8 @@
 
 **`ringfire`** is a lock-free **Inter-Process Communication (IPC)** ring buffer and shared-memory state bus for Linux in Rust, with cross-host ring mirroring over TCP, UDP multicast, and UDP unicast preserving the same sequence numbers.
 
+Linux is the only supported platform; on macOS the crate compiles, so dependent crates can be type-checked there, but futex wake-ups and async waits do not work.
+
 - **Project overview**: [prod.codes/projects/ringfire](https://prod.codes/projects/ringfire/)
 - **Network mirroring architecture**: [ringfire: the ring itself, on the other machine](https://prod.codes/blog/ringfire-the-ring-itself-on-the-other-machine/)
 

@@ -14,7 +14,7 @@
 //!
 //! Multi-process tests re-run this test binary as child processes, selected with
 //! `--exact <test>` and configured through `RF_*` environment variables.
-#![cfg(feature = "tokio")]
+#![cfg(all(feature = "tokio", target_os = "linux"))]
 
 use memmap2::MmapMut;
 use ringfire::notify::check_support;

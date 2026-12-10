@@ -45,7 +45,8 @@ pub enum RingfireError {
     /// The replication peer violated the wire protocol.
     Protocol(&'static str),
     /// Kernel wake-up notifications cannot be used here: io_uring futex operations or
-    /// `membarrier` are missing or blocked, or the ring's producer does not wake sleepers.
+    /// `membarrier` are missing or blocked, the target is not Linux, or the ring's producer
+    /// does not wake sleepers.
     NotifyUnavailable(String),
 }
 

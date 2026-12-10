@@ -239,6 +239,7 @@ pub fn wake_futex(header: &RingHeader, count: i32) {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn sys_futex_wait(addr: &AtomicU32, val: u32, timeout: Option<Duration>) {
     let timespec = timeout.map(|d| libc::timespec {
         tv_sec: d.as_secs() as libc::time_t,
@@ -261,6 +262,7 @@ fn sys_futex_wait(addr: &AtomicU32, val: u32, timeout: Option<Duration>) {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn sys_futex_wake(addr: &AtomicU32, count: i32) {
     unsafe {
         libc::syscall(
@@ -275,9 +277,11 @@ fn sys_futex_wake(addr: &AtomicU32, count: i32) {
     }
 }
 
-#[cfg(feature = "tokio")]
+#[cfg(all(feature = "tokio", target_os = "linux"))]
 const MEMBARRIER_CMD_QUERY: libc::c_long = 0;
+#[cfg(target_os = "linux")]
 const MEMBARRIER_CMD_GLOBAL_EXPEDITED: libc::c_long = 1 << 1;
+#[cfg(target_os = "linux")]
 const MEMBARRIER_CMD_REGISTER_GLOBAL_EXPEDITED: libc::c_long = 1 << 2;
 
 /// This process registered for the asymmetric barrier, so [`wake_futex`] may skip its fence.
@@ -285,6 +289,7 @@ static PRODUCER_MEMBARRIER: AtomicBool = AtomicBool::new(false);
 
 /// Registers this process as a producer for the consumers' asymmetric barrier.
 /// Idempotent. If registration fails (old kernel, seccomp), [`wake_futex`] uses a full fence.
+#[cfg(target_os = "linux")]
 pub(crate) fn register_producer_barrier() {
     static REGISTER: std::sync::Once = std::sync::Once::new();
     REGISTER.call_once(|| {
@@ -297,7 +302,7 @@ pub(crate) fn register_producer_barrier() {
 
 /// Whether this process can issue `membarrier(GLOBAL_EXPEDITED)`, the consumer side of the
 /// asymmetric barrier. Without it a registered producer could miss a consumer going to sleep.
-#[cfg(feature = "tokio")]
+#[cfg(all(feature = "tokio", target_os = "linux"))]
 pub(crate) fn sleep_barrier_available() -> bool {
     static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *AVAILABLE.get_or_init(|| {
@@ -308,9 +313,30 @@ pub(crate) fn sleep_barrier_available() -> bool {
 
 /// Heavy side of the asymmetric barrier: a full memory barrier on every running thread of
 /// every registered producer process.
+#[cfg(target_os = "linux")]
 #[inline]
 fn producer_barrier() {
     unsafe {
         libc::syscall(libc::SYS_membarrier, MEMBARRIER_CMD_GLOBAL_EXPEDITED, 0, 0);
     }
 }
+
+// On other targets ringfire calls neither futex nor `membarrier`. The crate compiles there so
+// dependents can be type-checked, and these stand-ins keep it from blocking or panicking: a
+// sleep is a yield (callers re-check the ring and loop), a wake-up has nobody to wake, and
+// the producer never registers, so `wake_futex` always fences and pairs with `sleep_barrier`.
+
+#[cfg(not(target_os = "linux"))]
+fn sys_futex_wait(_addr: &AtomicU32, _val: u32, _timeout: Option<Duration>) {
+    std::thread::yield_now();
+}
+
+#[cfg(not(target_os = "linux"))]
+fn sys_futex_wake(_addr: &AtomicU32, _count: i32) {}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn register_producer_barrier() {}
+
+#[cfg(not(target_os = "linux"))]
+#[inline]
+fn producer_barrier() {}

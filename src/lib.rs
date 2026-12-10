@@ -13,12 +13,15 @@
 //! every sleeping consumer; Tokio consumers sleep on io_uring futex waits (Linux 6.7+, see
 //! [`notify`]) instead of polling, and one task can wait on several rings at once.
 //!
+//! Linux is the only supported platform. On macOS the crate still compiles, so that crates
+//! depending on it can be type-checked there, but nothing Linux provides is emulated: a futex
+//! sleep becomes a thread yield, a wake-up does nothing, and async waits cannot be set up:
+//! `notify::check_support`, `FutexNotifier::new` and `AsyncRingConsumer::from_consumer`
+//! (which `attach` calls once the ring is open) fail with [`RingfireError::NotifyUnavailable`].
+//!
 //! - Project overview: <https://prod.codes/projects/ringfire/>
 //! - Network mirroring architecture: <https://prod.codes/blog/ringfire-the-ring-itself-on-the-other-machine/>
 //! - Author: [Alexander Panasenko](https://prod.codes/about/)
-
-#[cfg(not(target_os = "linux"))]
-compile_error!("ringfire is strictly Linux-only (requires /dev/shm, sys_futex, and sys_membarrier)");
 
 pub mod arena;
 pub mod blackboard;

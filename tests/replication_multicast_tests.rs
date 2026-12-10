@@ -1,3 +1,6 @@
+// The multicast helper opens its socket through Linux-only libc constants.
+#![cfg(target_os = "linux")]
+
 #[path = "support/multicast.rs"]
 mod multicast_support;
 

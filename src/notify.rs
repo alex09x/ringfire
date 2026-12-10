@@ -11,11 +11,14 @@
 //! Wake-up notifications for async consumers: io_uring futex waits (Linux 6.7+).
 //!
 //! A [`FutexNotifier`] owns one io_uring with an eventfd registered on it, and Tokio's
-//! reactor watches the eventfd through [`AsyncFd`]. A wait counts the task as a sleeper on
+//! reactor watches the eventfd through [`AsyncFd`](tokio::io::unix::AsyncFd). A wait counts the task as a sleeper on
 //! every ring it watches, re-checks the rings behind the sleeper barrier, submits one
 //! `IORING_OP_FUTEX_WAITV` over their futex words and returns `Pending`. The producer's
 //! `FUTEX_WAKE` completes the operation, io_uring signals the eventfd, and the task runs
 //! again. No thread blocks in the kernel and nothing polls.
+//!
+//! On other targets the API is the same, but [`check_support`] and [`FutexNotifier::new`]
+//! always fail with [`RingfireError::NotifyUnavailable`].
 //!
 //! One wait can watch rings of different record types:
 //!
@@ -41,29 +44,42 @@
 //! ```
 
 use std::future::Future;
-use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::pin::Pin;
-use std::sync::OnceLock;
 use std::task::{Context, Poll};
-
-use io_uring::{IoUring, opcode, types};
-use tokio::io::Interest;
-use tokio::io::unix::AsyncFd;
 
 use crate::error::{Result, RingfireError};
 use crate::header::{FLAG_NOTIFIES_WAITERS, RingHeader};
-use crate::wait::{
-    WaitTarget, published, register_sleeper, sleep_barrier, sleep_barrier_available,
-    unregister_sleeper,
+use crate::wait::WaitTarget;
+
+#[cfg(target_os = "linux")]
+use {
+    crate::wait::{
+        published, register_sleeper, sleep_barrier, sleep_barrier_available, unregister_sleeper,
+    },
+    io_uring::{IoUring, opcode, types},
+    std::io,
+    std::os::fd::{AsRawFd, FromRawFd, OwnedFd},
+    std::sync::OnceLock,
+    tokio::io::{Interest, unix::AsyncFd},
 };
+
+// Other targets keep this module's API, but a notifier cannot be created there.
+#[cfg(not(target_os = "linux"))]
+mod unsupported;
+#[cfg(not(target_os = "linux"))]
+pub(crate) use unsupported::WaitState;
+#[cfg(not(target_os = "linux"))]
+pub use unsupported::{FutexNotifier, check_support};
 
 /// Most rings one wait can watch (the kernel's `FUTEX_WAITV_MAX`).
 pub const MAX_WAIT_TARGETS: usize = 128;
 
 /// `futex2` flag: 32-bit futex word, shared between processes (no `FUTEX2_PRIVATE`).
+#[cfg(target_os = "linux")]
 const FUTEX2_SIZE_U32: u32 = 0x02;
+#[cfg(target_os = "linux")]
 const QUEUE_ENTRIES: u32 = 8;
+#[cfg(target_os = "linux")]
 const CANCEL_USER_DATA: u64 = u64::MAX;
 
 /// Checks once per process that io_uring futex waits and the sleeper barrier work here.
@@ -73,6 +89,7 @@ const CANCEL_USER_DATA: u64 = u64::MAX;
 /// default), or a kernel older than 6.7 without `IORING_OP_FUTEX_WAITV`. Call it at start-up
 /// to fail before going live; [`FutexNotifier::new`] and
 /// [`AsyncRingConsumer::attach`](crate::AsyncRingConsumer::attach) run the same check.
+#[cfg(target_os = "linux")]
 pub fn check_support() -> Result<()> {
     static SUPPORT: OnceLock<std::result::Result<(), String>> = OnceLock::new();
     SUPPORT
@@ -82,6 +99,7 @@ pub fn check_support() -> Result<()> {
 }
 
 /// Creates an io_uring and checks that it accepts the operations a wait uses.
+#[cfg(target_os = "linux")]
 fn probe() -> std::result::Result<IoUring, String> {
     if !sleep_barrier_available() {
         return Err(
@@ -106,6 +124,7 @@ fn probe() -> std::result::Result<IoUring, String> {
 }
 
 /// Fails unless the kernel supports every io_uring operation a wait uses.
+#[cfg(target_os = "linux")]
 fn require_ops(is_supported: &dyn Fn(u8) -> bool) -> std::result::Result<(), String> {
     for (code, name) in [
         (opcode::FutexWaitV::CODE, "IORING_OP_FUTEX_WAITV"),
@@ -136,6 +155,7 @@ pub(crate) fn check_ring(header: &RingHeader) -> Result<()> {
 }
 
 /// Fails if a wait over `targets` could sleep through a publish.
+#[cfg(target_os = "linux")]
 fn check_targets(targets: &[&mut dyn WaitTarget]) -> Result<()> {
     if targets.is_empty() || targets.len() > MAX_WAIT_TARGETS {
         return Err(RingfireError::Unsupported(
@@ -145,6 +165,7 @@ fn check_targets(targets: &[&mut dyn WaitTarget]) -> Result<()> {
     targets.iter().try_for_each(|t| check_ring(t.ring_header()))
 }
 
+#[cfg(target_os = "linux")]
 fn any_published(targets: &[&mut dyn WaitTarget]) -> bool {
     targets
         .iter()
@@ -161,6 +182,7 @@ fn headers<'h>(targets: &'h [&mut dyn WaitTarget]) -> impl Iterator<Item = &'h R
 /// Waits are futures that are safe to drop at any point, e.g. as a `tokio::select!` branch:
 /// dropping one cancels its kernel operation and removes its sleeper registrations, and
 /// a message published meanwhile is seen by the next wait.
+#[cfg(target_os = "linux")]
 pub struct FutexNotifier {
     ring: IoUring,
     eventfd: AsyncFd<OwnedFd>,
@@ -169,6 +191,7 @@ pub struct FutexNotifier {
     next_user_data: u64,
 }
 
+#[cfg(target_os = "linux")]
 impl std::fmt::Debug for FutexNotifier {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FutexNotifier")
@@ -183,6 +206,7 @@ impl FutexNotifier {
     ///
     /// Fails with [`RingfireError::NotifyUnavailable`] where io_uring futex waits cannot be
     /// used (see [`check_support`]); nothing falls back to polling.
+    #[cfg(target_os = "linux")]
     pub fn new() -> Result<Self> {
         if tokio::runtime::Handle::try_current().is_err() {
             return Err(RingfireError::NotifyUnavailable(
@@ -230,6 +254,7 @@ impl FutexNotifier {
     }
 
     /// Submits `IORING_OP_FUTEX_WAITV` over `self.futexv` and returns its user data.
+    #[cfg(target_os = "linux")]
     fn submit_wait(&mut self) -> Result<u64> {
         let user_data = self.next_user_data;
         self.next_user_data += 1;
@@ -245,6 +270,7 @@ impl FutexNotifier {
 
     /// Asks the kernel to cancel the wait `user_data`; its completion is then ignored. Skips
     /// the request when the wait has already completed.
+    #[cfg(target_os = "linux")]
     fn cancel(&mut self, user_data: u64) {
         // Completions of other waits are stale: only one wait per notifier is in progress.
         if self
@@ -263,6 +289,7 @@ impl FutexNotifier {
     }
 
     /// Polls for the completion of wait `user_data`, discarding stale completions.
+    #[cfg(target_os = "linux")]
     fn poll_completion(&mut self, cx: &mut Context<'_>, user_data: u64) -> Poll<Result<()>> {
         loop {
             let mut outcome = None;
@@ -290,6 +317,7 @@ impl FutexNotifier {
 
 /// Woken (index), value already changed (`EAGAIN`), or cancelled by the kernel (the
 /// submitting thread exited): in every case the caller re-checks its rings.
+#[cfg(target_os = "linux")]
 fn completion_result(res: i32) -> Result<()> {
     if res >= 0 || [libc::EAGAIN, libc::ECANCELED, libc::EINTR].contains(&-res) {
         Ok(())
@@ -304,11 +332,13 @@ fn completion_result(res: i32) -> Result<()> {
 /// and be passed unchanged to every call until the wait completes or [`disarm`] runs.
 ///
 /// [`disarm`]: WaitState::disarm
+#[cfg(target_os = "linux")]
 #[derive(Debug, Default)]
 pub(crate) struct WaitState {
     armed: Option<u64>,
 }
 
+#[cfg(target_os = "linux")]
 impl WaitState {
     pub(crate) fn poll(
         &mut self,
@@ -407,6 +437,6 @@ impl<'a, S: AsRef<[&'a mut dyn WaitTarget]>> Drop for Wait<'a, S> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 #[path = "../tests/unit/notify.rs"]
 mod tests;
