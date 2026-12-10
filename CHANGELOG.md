@@ -5,6 +5,19 @@ All notable changes to `ringfire` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] - 2026-12-09
+
+### Changed
+- The crate compiles on macOS, so crates that depend on it can be type-checked there. Linux
+  remains the only supported platform, and the Linux code is unchanged. Elsewhere a futex
+  sleep is a thread yield, a wake-up does nothing, producers always issue a full fence, and
+  `notify::check_support`, `FutexNotifier::new` and `AsyncRingConsumer::from_consumer`
+  (which `attach` calls once the ring is open) fail with `RingfireError::NotifyUnavailable`.
+  From 0.5.3 to 0.6.0 a `compile_error!` stopped the build on every target except Linux.
+- `io-uring` is a dependency on Linux only.
+- CI runs Clippy on macOS, with and without the `tokio` feature.
+- Synchronized Python package version to 0.6.1.
+
 ## [0.6.0] - 2026-12-06
 
 ### Added
