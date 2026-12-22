@@ -18,9 +18,11 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  # The installer takes the latest stable Mitts release.
+  # The Mitts action installs the latest stable release; never build it from source instead.
   MITTS_NO_SOURCE_FALLBACK: "1"
 
+# The Mitts store is the only build cache, one entry per OS and architecture. `test` (Linux)
+# and `check-macos` save it, on main only; every job restores it.
 jobs:
   test:
     name: test (${{ matrix.os }})
@@ -31,20 +33,18 @@ jobs:
         # ringfire targets /dev/shm, futex, membarrier and io_uring.
         os: [ubuntu-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      actions: write # the save step deletes the cache entry it replaces
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
-      - name: Install Mitts
-        run: |
-          set -eu
-          curl -fsSL https://mittsbuild.com/install.sh -o "$RUNNER_TEMP/mitts-install.sh"
-          MITTS_INSTALL_ROOT="$HOME/.local" sh "$RUNNER_TEMP/mitts-install.sh"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/mitts" --version
+          components: clippy, llvm-tools-preview
+      - name: Install Mitts and restore its build cache
+        uses: alex09x/mitts@v0
       - name: Clippy (default features)
         run: mitts clippy --all-targets -- -D warnings
       - name: Clippy (no tokio)
@@ -59,6 +59,16 @@ jobs:
         run: mitts run --release --example quickstart
       - name: Benches compile
         run: mitts bench --no-run
+      # The coverage job links dependencies built with instrumentation, which nothing above
+      # compiles. Build them here, so that the saved cache holds them too.
+      - name: Coverage dependencies for the cache
+        if: github.event_name == 'push' && matrix.os == 'ubuntu-latest'
+        run: mitts llvm-cov --all-features --tests --locked --no-run
+      - name: Save the Mitts build cache
+        if: always()
+        uses: alex09x/mitts/save@v0
+        with:
+          delete-superseded: 'true'
 
   check-macos:
     name: check (macos-latest)
@@ -66,6 +76,9 @@ jobs:
     # that crates depending on it can be type-checked there.
     runs-on: macos-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: write # the save step deletes the cache entry it replaces
     steps:
       - uses: actions/checkout@v4
         with:
@@ -73,17 +86,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - name: Install Mitts
-        run: |
-          set -eu
-          curl -fsSL https://mittsbuild.com/install.sh -o "$RUNNER_TEMP/mitts-install.sh"
-          MITTS_INSTALL_ROOT="$HOME/.local" sh "$RUNNER_TEMP/mitts-install.sh"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/mitts" --version
+      - name: Install Mitts and restore its build cache
+        uses: alex09x/mitts@v0
       - name: Clippy (default features)
         run: mitts clippy --all-targets -- -D warnings
       - name: Clippy (no tokio)
         run: mitts clippy --all-targets --no-default-features -- -D warnings
+      - name: Save the Mitts build cache
+        if: always()
+        uses: alex09x/mitts/save@v0
+        with:
+          delete-superseded: 'true'
 
   coverage:
     name: coverage (98% lines)
@@ -96,13 +109,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: llvm-tools-preview
-      - name: Install Mitts
-        run: |
-          set -eu
-          curl -fsSL https://mittsbuild.com/install.sh -o "$RUNNER_TEMP/mitts-install.sh"
-          MITTS_INSTALL_ROOT="$HOME/.local" sh "$RUNNER_TEMP/mitts-install.sh"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/mitts" --version
+      - name: Install Mitts and restore its build cache
+        uses: alex09x/mitts@v0
       - name: Coverage and threshold
         run: bash scripts/coverage.sh
       - name: Upload coverage report
@@ -122,13 +130,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
-      - name: Install Mitts
-        run: |
-          set -eu
-          curl -fsSL https://mittsbuild.com/install.sh -o "$RUNNER_TEMP/mitts-install.sh"
-          MITTS_INSTALL_ROOT="$HOME/.local" sh "$RUNNER_TEMP/mitts-install.sh"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/mitts" --version
+      - name: Install Mitts and restore its build cache
+        uses: alex09x/mitts@v0
       - name: Validate benchmark execution and delivery
         run: bash scripts/bench-smoke.sh
       - name: Upload smoke logs
